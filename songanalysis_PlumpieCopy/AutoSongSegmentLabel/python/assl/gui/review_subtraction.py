@@ -1,0 +1,205 @@
+"""Review labelling with template subtraction.
+
+Port of ASSLReviewTemplateMatching_WithSubtraction2.m/.fig. All review
+functions are inherited from the review window; this adds the subtraction
+template panel.
+"""
+
+import os
+
+import numpy as np
+import scipy.io as sio
+from scipy import signal
+
+from .. import dsp
+from . import common as C
+from .review_template_matching import ReviewTemplateMatchingWindow
+
+
+class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
+    TITLE = 'ASSLReviewTemplateMatching_WithSubtraction2'
+
+    ALIGN_STEP_MS = 1.0
+
+    def __init__(self, ASSL, parent=None):
+        C.Window.__init__(self, self.TITLE, size_chars=(208.29, 49.31), parent=parent)
+        self._init_review(ASSL)
+        self._build()
+        self.TemplatePrePostTime = float(self.TemplatePrePostTimeEdit.text())
+        self.SubTemplate = None
+        self.TemplateAlignment = None
+        self._opening()
+
+    def _build(self):
+        B = C.button
+        self._build_spec_panel([0.0136, 0.0175, 0.9696, 0.5923])
+        self._build_review_panel([0.0152, 0.6405, 0.5612, 0.3405])
+        p6 = self.place(C.Panel('Subtraction Template'), [0.5857, 0.6208, 0.3957, 0.3583])
+        self.TemplateSpecAxis = C.place_axes(p6, [0.0327, 0.4555, 0.9204, 0.5096], margins=(1, 1, 1, 1))
+        self.TemplateSpecAxis.hide_ticks()
+        P = self.place
+        P(B('Choose Subtraction Template', self.ChooseSubtractionTemplate_Callback), [0.5912, 0.7278, 0.1804, 0.0349])
+        P(B('Create Subtraction Template', self.CreateSubtractionTemplate_Callback), [0.5919, 0.6861, 0.1804, 0.0349])
+        P(B('Subtract Template', self.SubtractTemplate_Callback), [0.7901, 0.7278, 0.1804, 0.0349])
+        P(B('Increase alignment', self.IncreaseAlignmentButton_Callback), [0.8683, 0.6489, 0.1015, 0.0349])
+        P(B('Decrease alignment', self.DecreaseAlignmentButton_Callback), [0.8683, 0.6906, 0.1015, 0.0349])
+        P(C.text_label('Extra pre and post time (sec)'), [0.5919, 0.6467, 0.1379, 0.0259])
+        self.TemplatePrePostTimeEdit = P(C.edit('0.1', self.TemplatePrePostTimeEdit_Callback), [0.7325, 0.6433, 0.0391, 0.0349])
+
+    # ------------------------------------------------------------------
+    def ChooseSubtractionTemplate_Callback(self):
+        fn, d = C.uigetfile(self, 'Choose template file', 'MAT files (*.mat)')
+        if not fn:
+            return
+        m = sio.loadmat(os.path.join(d, fn), squeeze_me=True)
+        self.SubTemplate = (np.asarray(m['RawData'], dtype=float).ravel(), float(m['Fs']))
+        self.TemplateFileName, self.TemplateFileDirName = fn, d
+        raw, fs = self.SubTemplate
+        cv = self.TemplateSpecAxis
+        cv.clear()
+        C.plot_spectrogram(cv, raw, fs, 1 / fs, 'songvar')
+        cv.draw_idle()
+
+    def CreateSubtractionTemplate_Callback(self):
+        self.set_instructions('Instructions: Left click to specify the start syllable for the template; right click to specify the end syllable for the template and then hit enter. Type q to quit at any time without creating a template')
+        self.sync_zoom_from_axes()
+        Z = self.ZoomSpecAxisLimits
+        on, off, labs = self.onsets, self.offsets, self.labels
+        inview = np.nonzero((on / 1000 >= Z[0]) & (on / 1000 <= Z[1]))[0]
+        left = on[inview[0]] if len(inview) else Z[0] * 1000
+        right = off[inview[-1]] if len(inview) else Z[1] * 1000
+        start_label = labs[inview[0]] if len(inview) and inview[0] < len(labs) else '0'
+        end_label = labs[inview[-1]] if len(inview) and inview[-1] < len(labs) else '0'
+        ax = self.ReviewSpecAxis.ax
+        lines = []
+
+        def draw():
+            for ln in lines:
+                if ln.axes is not None:
+                    ln.remove()
+            lines.clear()
+            lines.extend(ax.plot([left / 1000] * 2, [300, 8000], 'r--', lw=2))
+            lines.extend(ax.plot([right / 1000] * 2, [300, 8000], 'g--', lw=2))
+            self.ReviewSpecAxis.draw_idle()
+
+        draw()
+        create = False
+        while True:
+            xs, ys, bs, _c = C.ginput([self.ReviewSpecAxis], 1)
+            if not bs:
+                create = True
+                break
+            if bs[0] == ord('q'):
+                break
+            k = self.within_syll(xs[0] * 1000)
+            if k is None:
+                C.msgbox('Click within a syllable', parent=self)
+                continue
+            lab = labs[k] if k < len(labs) else '0'
+            if bs[0] == 1:
+                left, start_label = on[k], lab
+            elif bs[0] == 3:
+                right, end_label = off[k], lab
+            draw()
+        if create:
+            raw, fs, _t, _la = self.file_data()
+            pp = self.TemplatePrePostTime * 1000   # sec -> ms (MATLAB mixed units here)
+            a = max(int(np.ceil((left - pp) * fs / 1000)), 1)
+            b = min(int(np.floor((right + pp) * fs / 1000)), len(raw))
+            data = raw[a - 1:b]
+            default = '%s.%s_%s.template.mat' % (self.R.FileName[self.F], start_label, end_label)
+            fn = C.inputdlg('Type the filename for the template', 'Template file name', default, parent=self) or default
+            sio.savemat(fn, {'RawData': data.reshape(-1, 1), 'Fs': float(fs)})
+            print('Saved template to file: %s' % os.path.abspath(fn))
+        for ln in lines:
+            if ln.axes is not None:
+                ln.remove()
+        self.ReviewSpecAxis.draw_idle()
+        self.set_instructions()
+
+    def SubtractTemplate_Callback(self):
+        if self.SubTemplate is None:
+            C.msgbox('Choose a subtraction template first', parent=self)
+            return
+        self.set_instructions('Instructions: Left click to specify the start syllable for template subtraction. Press any other key or button to quit without subtracting a template')
+        xs, ys, bs, _c = C.ginput([self.ReviewSpecAxis], 1)
+        self.set_instructions()
+        if not bs or bs[0] != 1:
+            return
+        k = self.within_syll(xs[0] * 1000)
+        if k is None:
+            C.msgbox('Click within a syllable', parent=self)
+            return
+        start = self.onsets[k]
+        raw, fs, _t, _la = self.file_data()
+        traw, tfs = self.SubTemplate
+        pp = self.TemplatePrePostTime
+        si = int(np.ceil((start / 1000 - pp * 5) * fs)) if start / 1000 > pp * 5 else 1
+        ei = min(int(np.floor((start / 1000 + len(traw) / tfs + 2 * pp) * fs)), len(raw))
+        seg = raw[si - 1:ei]
+        r = signal.correlate(seg, traw, 'full', method='auto')
+        lag = int(np.argmax(r)) - (len(traw) - 1)
+        self.TemplateAlignment = lag + si     # 1-based sample index, as MATLAB
+        self._apply_subtraction(play=True)
+
+    def _apply_subtraction(self, play=False):
+        raw, fs, _t, _la = self.file_data()
+        traw, _tfs = self.SubTemplate
+        tmpl = np.full(len(raw), np.median(raw))
+        a = self.TemplateAlignment - 1
+        lo, hi = max(a, 0), min(a + len(traw), len(raw))
+        if hi > lo:
+            tmpl[lo:hi] = traw[lo - a:hi - a]
+        new = raw - tmpl
+        self.NewRawData = new
+        R = self.R
+        self.sync_zoom_from_axes()
+        Z = list(self.ZoomSpecAxisLimits)
+        spec = self.ReviewSpecAxis
+        spec.clear()
+        C.plot_spectrogram(spec, new, fs, 1 / fs, 'songvar', self.SpectFloor, self.SpectCeil, self.Brightness)
+        spec.ax.set_xlim(Z[0], Z[1])
+        spec.draw_idle()
+        la = dsp.log_amplitude_aronov_fee(new, fs, R.FFTWinSizeSegmenting, R.FFTWinOverlapSegmenting,
+                                          R.HiPassCutOff, R.LoPassCutOff)
+        time = np.arange(1, len(la) + 1) / fs
+        amp = self.ReviewAmplitudeAxis
+        ylim = amp.ax.get_ylim()
+        amp.clear()
+        ax = amp.ax
+        ax.plot(time, la, 'k', lw=0.6)
+        if R.Threshold and R.Threshold[self.F] is not None:
+            for th in np.atleast_1d(R.Threshold[self.F]):
+                ax.plot([time[0], time[-1]], [th, th], 'r--')
+        ax.set_xlabel('Time (sec)', fontsize=10)
+        ax.set_ylabel('Amplitude (V)', fontsize=10)
+        ax.set_xlim(Z[0], Z[1])
+        ax.set_ylim(*ylim)
+        for o, f in zip(self.onsets / 1000, self.offsets / 1000):
+            ax.plot([o, o, f, f], [ylim[0], ylim[1], ylim[1], ylim[0]], 'b', lw=0.8)
+        amp.draw_idle()
+        if play:
+            a = max(int(np.ceil(Z[0] * fs)), 1)
+            b = min(int(np.floor(Z[1] * fs)), len(new))
+            C.soundsc(new[a - 1:b], fs)
+
+    def _shift_alignment(self, ms):
+        # Empty callbacks in the MATLAB GUI; here they nudge the template.
+        if self.SubTemplate is None or self.TemplateAlignment is None:
+            return
+        _raw, fs, _t, _la = self.file_data()
+        self.TemplateAlignment += int(round(ms * fs / 1000))
+        print('Template alignment: sample %d' % self.TemplateAlignment)
+        self._apply_subtraction(play=True)
+
+    def IncreaseAlignmentButton_Callback(self):
+        self._shift_alignment(self.ALIGN_STEP_MS)
+
+    def DecreaseAlignmentButton_Callback(self):
+        self._shift_alignment(-self.ALIGN_STEP_MS)
+
+    def TemplatePrePostTimeEdit_Callback(self):
+        try:
+            self.TemplatePrePostTime = float(self.TemplatePrePostTimeEdit.text())
+        except ValueError:
+            pass
