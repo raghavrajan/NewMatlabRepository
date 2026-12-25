@@ -7,6 +7,10 @@ squares, turns a clean recording of the playback into the playback as it was
 picked up in another recording. What is left after subtracting it is
 everything that was not the playback, e.g. a bird calling during it.
 
+Sounds made close to the microphone (calls, hops, wing flaps) can be much
+louder than the playback. The fit is therefore repeated with less weight on
+the moments that the playback does not explain, see _fit_robust.
+
 Not in the MATLAB version, which subtracts the template unchanged.
 """
 
@@ -14,14 +18,15 @@ from collections import namedtuple
 from fractions import Fraction
 
 import numpy as np
-from scipy import linalg, ndimage, signal
+from scipy import fft, linalg, ndimage, signal
 
 HIGHPASS_HZ = 300.0
 RIDGE = 1e-4            # relative to template power; keeps the fit stable
 
 # estimate:   the playback as fitted to the recording
 # start:      0-based sample of the recording where ``estimate`` starts
-# removed_db: drop in energy (above 300 Hz) over the playback; higher is better
+# removed_db: typical (median over 5 ms frames) drop in energy above 300 Hz, where
+#             the playback is louder than the background; higher is better
 # drift_ppm:  clock difference between template and recording
 Match = namedtuple('Match', 'estimate start removed_db drift_ppm')
 
@@ -59,6 +64,68 @@ def _fit(d, t, L):
     xc = n(d, t[::-1])[len(t) - 1:len(t) - 1 + L]
     ac[0] *= 1 + RIDGE
     return n(t, linalg.solve_toeplitz(ac, xc))
+
+
+def _frame_energy(x, idx):
+    return np.bincount(idx, x ** 2) / np.bincount(idx)
+
+
+def _fit_robust(d, t, L, est, frame, rounds=5, iterations=12):
+    """Refit the filter with frames weighted by 1 / (energy left in them).
+
+    ``est`` is the plain least-squares fit to start from. Each round solves the
+    weighted least-squares problem by conjugate gradients, preconditioned with
+    the Toeplitz matrix of the weighted template.
+    """
+    n = len(d)
+    nf = fft.next_fast_len(n + L, real=True)
+    T = fft.rfft(t, nf)
+
+    def apply(h):
+        return fft.irfft(T * fft.rfft(h, nf), nf)[:n]
+
+    def adjoint(y):
+        return fft.irfft(np.conj(T) * fft.rfft(y, nf), nf)[:L]
+
+    idx = np.arange(n) // frame
+    h = np.zeros(L)
+    for k in range(rounds):
+        e = _frame_energy(d - est, idx)
+        w = (1 / (e + np.percentile(e, 10) + 1e-6 * np.mean(d ** 2)))[idx]
+        w /= w.max()
+        tw = t * np.sqrt(w[:len(t)])
+        ac = signal.fftconvolve(tw, tw[::-1])[len(t) - 1:len(t) - 1 + L]
+        if ac[0] <= 0:
+            break
+        ridge = RIDGE * ac[0]
+        ac[0] += ridge
+        g = adjoint(w * (d - apply(h))) - ridge * h
+        z = linalg.solve_toeplitz(ac, g)
+        p, gz = z, g @ z
+        first = gz
+        for _ in range(iterations):
+            if gz <= 1e-6 * first or gz <= 0:
+                break
+            q = adjoint(w * apply(p)) + ridge * p
+            a = gz / (p @ q)
+            h = h + a * p
+            g = g - a * q
+            z = linalg.solve_toeplitz(ac, g)
+            gz, old = g @ z, gz
+            p = z + gz / old * p
+        est = apply(h)
+    return est
+
+
+def _removed_db(d, est, frame):
+    """See Match. 0 if the playback is nowhere louder than the background."""
+    idx = np.arange(len(d)) // frame
+    left, fitted = _frame_energy(d - est, idx), _frame_energy(est, idx)
+    loud = fitted > 4 * np.percentile(left, 10) + 1e-6 * np.mean(d ** 2)
+    if not np.any(loud):
+        return 0.0
+    before = _frame_energy(d, idx)[loud]
+    return float(np.median(10 * np.log10(before / np.maximum(left[loud], before * 1e-12) + 1e-12)))
 
 
 def match_playback(raw, template, fs, lo, hi, filter_ms=40.0, pre_ms=3.0, max_drift_ppm=100.0):
@@ -110,4 +177,6 @@ def match_playback(raw, template, fs, lo, hi, filter_ms=40.0, pre_ms=3.0, max_dr
                     best, best_ppm, est = left, float(ppm), e
             step /= 3
             grid = best_ppm + np.array([-2, -1, 1, 2]) * step
-    return Match(est, start, float(10 * np.log10(energy / max(best, energy * 1e-12))), best_ppm)
+    frame = max(int(round(0.005 * fs)), 1)
+    est = _fit_robust(seg, t if best_ppm == 0 else _stretch(coef, best_ppm), L, est, frame)
+    return Match(est, start, _removed_db(seg, est, frame), best_ppm)

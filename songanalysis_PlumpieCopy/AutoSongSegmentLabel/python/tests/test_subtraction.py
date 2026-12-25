@@ -59,3 +59,22 @@ def test_unrelated_template_and_silence():
     assert m.removed_db < 3
     assert subtraction.match_playback(raw, np.zeros(FS), FS, 0, len(raw)) is None
     assert subtraction.match_playback(np.zeros(FS), raw, FS, 0, FS) is None
+
+
+def test_loud_sounds_over_the_playback():
+    """Noise bursts 20 dB above the playback do not spoil the fit elsewhere."""
+    rng = np.random.default_rng(4)
+    tmpl = _playback()[AT - 2000:AT + FS + 2000]
+    pb = _playback(gain=0.7, delay=0.3, echoes=[(4, 0.4)])
+    raw = pb + rng.normal(0, 0.002, len(pb))
+    clean = np.ones(len(raw), bool)
+    for a in (3000, 15000, 30000):
+        raw[AT + a:AT + a + 3000] += rng.normal(0, 10 * np.std(pb[AT:AT + FS]), 3000)
+        clean[AT + a - 50:AT + a + 3050] = False
+    m = subtraction.match_playback(raw, tmpl, FS, 0, len(raw))
+    left = raw.copy()
+    left[m.start:m.start + len(m.estimate)] -= m.estimate
+    s = np.zeros(len(raw), bool)
+    s[AT:AT + FS] = True
+    assert np.std(left[s & clean]) < 0.1 * np.std(pb[s & clean])
+    assert m.removed_db > 15

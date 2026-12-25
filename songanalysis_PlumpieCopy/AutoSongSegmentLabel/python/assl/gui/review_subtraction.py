@@ -197,7 +197,9 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         Z = list(self.ZoomSpecAxisLimits)
         spec = self.ReviewSpecAxis
         spec.clear()
-        C.plot_spectrogram(spec, new, fs, 1 / fs, 'songvar', self.SpectFloor, self.SpectCeil, self.Brightness)
+        # 99% overlap (as MATLAB) takes long and over 1 GB for long recordings
+        mode = 'songvar' if len(new) / fs <= 10 else 'hi'
+        C.plot_spectrogram(spec, new, fs, 1 / fs, mode, self.SpectFloor, self.SpectCeil, self.Brightness)
         spec.ax.set_xlim(Z[0], Z[1])
         spec.draw_idle()
         la = dsp.log_amplitude_aronov_fee(new, fs, R.FFTWinSizeSegmenting, R.FFTWinOverlapSegmenting,

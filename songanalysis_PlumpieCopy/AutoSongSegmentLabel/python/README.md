@@ -129,7 +129,8 @@ MATLAB:
   * *Match to playback* (on by default, not in MATLAB) is for playbacks from
     a speaker. It fits a short filter that corrects volume, timing, echoes
     and speaker/microphone response, plus a small clock difference, and
-    subtracts the fitted template (`assl/subtraction.py`). The template can
+    subtracts the fitted template (`assl/subtraction.py`). Moments with
+    louder sounds that are not playback count less in the fit. The template can
     come from another session if it is the same playback sound. *Filter (ms)*
     is the filter length (at most 1/10 of the template); try longer in echoey
     rooms. The dB removed is shown in the instructions line. Switch it off to
