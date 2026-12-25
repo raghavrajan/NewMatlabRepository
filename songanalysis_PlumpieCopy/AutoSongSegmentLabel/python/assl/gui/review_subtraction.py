@@ -10,6 +10,7 @@ import os
 
 import numpy as np
 import scipy.io as sio
+import soundfile as sf
 from scipy import signal
 
 from .. import dsp, subtraction
@@ -44,7 +45,8 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         P = self.place
         P(B('Choose Subtraction Template', self.ChooseSubtractionTemplate_Callback), [0.5912, 0.7278, 0.1804, 0.0349])
         P(B('Create Subtraction Template', self.CreateSubtractionTemplate_Callback), [0.5919, 0.6861, 0.1804, 0.0349])
-        P(B('Subtract Template', self.SubtractTemplate_Callback), [0.7901, 0.7278, 0.1804, 0.0349])
+        P(B('Subtract Template', self.SubtractTemplate_Callback), [0.7901, 0.7278, 0.0880, 0.0349])
+        P(B('Save subtracted sound', self.SaveSubtractedSound_Callback), [0.8825, 0.7278, 0.0880, 0.0349])
         self.MatchTemplateToggle = P(C.toggle('Match to playback', checked=True), [0.7901, 0.6906, 0.0745, 0.0349])
         P(C.text_label('Filter (ms)'), [0.7901, 0.6467, 0.0440, 0.0259])
         self.FilterLengthEdit = P(C.edit('40'), [0.8355, 0.6433, 0.0291, 0.0349])
@@ -220,6 +222,34 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
             a = max(int(np.ceil(Z[0] * fs)), 1)
             b = min(int(np.floor(Z[1] * fs)), len(new))
             C.soundsc(new[a - 1:b], fs)
+
+    def SaveSubtractedSound_Callback(self):
+        """Save the whole file after subtraction (same length and amplitude)."""
+        if self.SubEstimate is None or self.SubFile != self.F:
+            C.msgbox('Subtract a template from this file first', parent=self)
+            return
+        source = os.path.join(self.R.FileDir[self.F], self.R.FileName[self.F])
+        stem = source[:-4] if source.lower().endswith('.wav') else source
+        fn, d = C.uiputfile(self, 'Save subtracted sound', 'WAV files (*.wav)', stem + '.subtracted.wav')
+        if not fn:
+            return
+        path = os.path.join(d, fn)
+        if not fn.lower().endswith('.wav'):
+            path += '.wav'
+            if os.path.exists(path):      # the dialog only asked about the name typed
+                C.msgbox('%s already exists. Choose another name' % path, parent=self)
+                return
+        if os.path.exists(path) and os.path.exists(source) and os.path.samefile(path, source):
+            C.msgbox('This would overwrite the original recording. Choose another name', parent=self)
+            return
+        _raw, fs, _t, _la = self.file_data()
+        # float: keeps the amplitudes of the recording and cannot clip
+        sf.write(path, self.NewRawData, int(round(fs)), subtype='FLOAT')
+        text = 'Saved subtracted sound to %s' % path
+        if np.max(np.abs(self.NewRawData)) > 1:
+            text += '. Amplitudes exceed 1, so some audio players will distort it'
+        print(text)
+        self.set_instructions(text)
 
     def _shift_alignment(self, ms):
         # Empty callbacks in the MATLAB GUI; here they nudge the template.

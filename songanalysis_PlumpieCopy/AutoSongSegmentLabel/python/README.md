@@ -134,6 +134,9 @@ MATLAB:
     is the filter length (at most 1/10 of the template); try longer in echoey
     rooms. The dB removed is shown in the instructions line. Switch it off to
     subtract the template unchanged, as MATLAB does.
+  * *Save subtracted sound* (not in MATLAB) writes the whole file after the
+    latest subtraction as a 32-bit float wav, with the same length and
+    amplitudes as the recording. It will not overwrite the recording.
   * A template with another sampling rate is resampled to that of the song.
 * **Adjust syllable boundaries.** MATLAB hard-coded 32 samples/ms and a
   160-sample search window, which is only right at 32 kHz. Both now scale

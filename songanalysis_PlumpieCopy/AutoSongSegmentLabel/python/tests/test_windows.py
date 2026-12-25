@@ -257,7 +257,7 @@ def test_subtraction(main, gui, qapp, tmp_path):
     assert r.TemplateAlignment - 1 == a
 
 
-def test_matched_subtraction_window(main, gui, qapp, tmp_path):
+def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     """Template at another volume, polarity and sampling rate."""
     from scipy.signal import resample_poly
     from assl.gui.review_subtraction import ReviewTemplateMatchingSubtractionWindow as W
@@ -279,7 +279,23 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path):
     before = r.TemplateAlignment
     r.IncreaseAlignmentButton_Callback()
     assert r.TemplateAlignment == before + round(fs / 1000)
+    # saving: same length and amplitudes, never over the original recording
+    import soundfile as sf
+    from assl.gui import common as C
+    source = os.path.join(r.R.FileDir[r.F], r.R.FileName[r.F])
+    original = open(source, 'rb').read()
+    monkeypatch.setattr(C, 'uiputfile', lambda *a, **k: (os.path.basename(source), os.path.dirname(source)))
+    r.SaveSubtractedSound_Callback()
+    assert 'overwrite' in gui.msgs.pop() and open(source, 'rb').read() == original
+    monkeypatch.setattr(C, 'uiputfile', lambda *a, **k: ('clean', str(tmp_path)))
+    r.SaveSubtractedSound_Callback()
+    saved, saved_fs = sf.read(str(tmp_path / 'clean.wav'))
+    assert saved_fs == fs and np.allclose(saved, r.NewRawData, atol=1e-6)
+    r.SaveSubtractedSound_Callback()                      # 'clean' -> existing clean.wav
+    assert 'already exists' in gui.msgs.pop()
     # an alignment found in one file is not applied to the next
     r.NextFileButton_Callback()
+    r.SaveSubtractedSound_Callback()
+    assert 'first' in gui.msgs.pop()
     r.IncreaseAlignmentButton_Callback()
     assert r.TemplateAlignment == before + round(fs / 1000)
