@@ -78,3 +78,53 @@ def test_loud_sounds_over_the_playback():
     s[AT:AT + FS] = True
     assert np.std(left[s & clean]) < 0.1 * np.std(pb[s & clean])
     assert m.removed_db > 15
+
+
+# ----------------------------------------------------------------------
+# Part of the playback missing. The template has 3 identical repeats (at 0,
+# 1.5 and 3 s, 1 s each); the full recording has them at 1, 2.5 and 4 s.
+# ----------------------------------------------------------------------
+def _three_repeats(present=(0, 9)):
+    one = _playback()[AT:AT + FS]
+    env = np.repeat([1, 0.02, 0.6, 0.01, 1], FS // 5)       # some structure
+    one = one * env
+    tmpl = np.zeros(4 * FS)
+    for k in range(3):
+        tmpl[int(1.5 * k * FS):int(1.5 * k * FS) + FS] = one
+    pb = np.zeros(6 * FS)
+    pb[FS:5 * FS] = 0.5 * tmpl
+    pb[:int(present[0] * FS)] = 0
+    pb[int(present[1] * FS):] = 0
+    return tmpl, pb
+
+
+@pytest.mark.parametrize('cut, present', [
+    ((0, 6), (0, 9)),           # complete
+    ((1.5, 6), (0, 9)),         # recording starts within repeat 1
+    ((2.2, 6), (0, 9)),         # ... after repeat 1
+    ((0, 4.3), (0, 9)),         # recording ends within repeat 3
+    ((2.7, 4.4), (0, 9)),       # both ends missing
+    ((0, 6), (0, 3.8)),         # only 2 repeats played
+    ((0, 6), (0, 3.0)),         # playback stops within repeat 2
+    ((0, 6), (2.2, 3.8))])      # only 1 repeat played
+def test_part_of_the_playback_missing(cut, present):
+    rng = np.random.default_rng(5)
+    tmpl, pb = _three_repeats(present)
+    pb = pb[int(cut[0] * FS):int(cut[1] * FS)]
+    noise = rng.normal(0, 0.002, len(pb))
+    m = subtraction.match_playback(pb + noise, tmpl, FS)
+    assert m.score > subtraction.MIN_SCORE
+    left = pb.copy()
+    a, b = max(m.start, 0), min(m.start + len(m.estimate), len(pb))
+    left[a:b] -= m.estimate[a - m.start:b - m.start]
+    on = np.abs(pb) > 0
+    assert np.std(left[on]) < 0.15 * np.std(pb[on])
+    # nothing is "subtracted" where the playback is missing
+    off = np.convolve(on, np.ones(4001), 'same') < 0.5
+    assert np.std(left[off]) < 0.01 * np.std(pb[on])
+
+
+def test_playback_not_in_the_recording():
+    tmpl, _pb = _three_repeats()
+    m = subtraction.match_playback(np.random.default_rng(6).normal(size=6 * FS), tmpl, FS)
+    assert m.score < subtraction.MIN_SCORE

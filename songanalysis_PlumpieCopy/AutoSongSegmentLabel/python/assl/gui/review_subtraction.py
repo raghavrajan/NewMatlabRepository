@@ -130,9 +130,17 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         if self.SubTemplate is None:
             C.msgbox('Choose a subtraction template first', parent=self)
             return
-        self.set_instructions('Instructions: Left click to specify the start syllable for template subtraction. Press any other key or button to quit without subtracting a template')
+        matched = self.MatchTemplateToggle.isChecked()
+        if matched:
+            self.set_instructions('Instructions: Press enter to find the playback anywhere in the file, or left click a syllable to look for it only around there. Press any other key or button to quit without subtracting a template')
+        else:
+            self.set_instructions('Instructions: Left click to specify the start syllable for template subtraction. Press any other key or button to quit without subtracting a template')
         xs, ys, bs, _c = C.ginput([self.ReviewSpecAxis], 1)
         self.set_instructions()
+        if not bs and matched:
+            raw, fs, traw, note = self._data_and_template()
+            self._subtract_matched(raw, fs, traw, 1, len(raw), note)
+            return
         if not bs or bs[0] != 1:
             return
         k = self.within_syll(xs[0] * 1000)
@@ -140,16 +148,11 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
             C.msgbox('Click within a syllable', parent=self)
             return
         start = self.onsets[k]
-        raw, fs, _t, _la = self.file_data()
-        traw, tfs = self.SubTemplate
-        note = ''
-        if tfs != fs:
-            note = 'Template resampled from %g to %g Hz. ' % (tfs, fs)
-            traw = subtraction.resample(traw, tfs, fs)
+        raw, fs, traw, note = self._data_and_template()
         pp = self.TemplatePrePostTime
         si = int(np.ceil((start / 1000 - pp * 5) * fs)) if start / 1000 > pp * 5 else 1
         ei = min(int(np.floor((start / 1000 + len(traw) / fs + 2 * pp) * fs)), len(raw))
-        if self.MatchTemplateToggle.isChecked():
+        if matched:
             self._subtract_matched(raw, fs, traw, si, ei, note)
             return
         seg = raw[si - 1:ei]
@@ -161,6 +164,15 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         self._apply_subtraction(play=True)
         self.set_instructions(note + 'Template subtracted unchanged')
 
+    def _data_and_template(self):
+        raw, fs, _t, _la = self.file_data()
+        traw, tfs = self.SubTemplate
+        note = ''
+        if tfs != fs:
+            note = 'Template resampled from %g to %g Hz. ' % (tfs, fs)
+            traw = subtraction.resample(traw, tfs, fs)
+        return raw, fs, traw, note
+
     def _subtract_matched(self, raw, fs, traw, si, ei, note):
         try:
             filter_ms = float(self.FilterLengthEdit.text())
@@ -169,17 +181,28 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         if not filter_ms > 0:
             C.msgbox('Filter length should be a number of ms above 0', parent=self)
             return
+        self.set_instructions('Matching the template to the playback ...')
         m = subtraction.match_playback(raw, traw, fs, si - 1, ei, filter_ms)
+        self.set_instructions()
         if m is None:
             C.msgbox('Nothing to subtract: the template or this part of the song is empty', parent=self)
+            return
+        if m.score < subtraction.MIN_SCORE:
+            C.msgbox('This playback was not found, nothing was subtracted', parent=self)
             return
         self.SubEstimate = m.estimate
         self.TemplateAlignment = m.start + 1
         self.SubFile = self.F
         self._apply_subtraction(play=True)
-        text = 'Matched template removed %.1f dB (clock difference %.0f ppm)' % (m.removed_db, m.drift_ppm)
+        u = [x / fs for x in m.used]
+        whole = m.used[0] == 0 and m.used[1] == len(traw)
+        at = (m.start + m.used[0]) / fs
+        text = 'Playback at %.2f-%.2f s: removed %.1f dB using %s (clock difference %.0f ppm)' % (
+            max(at, 0), at + u[1] - u[0], m.removed_db,
+            'the whole template' if whole else '%.2f-%.2f s of the %.2f s template' % (u[0], u[1], len(traw) / fs),
+            m.drift_ppm)
         if m.removed_db < self.POOR_MATCH_DB:
-            text += '. Little was removed: check the template and the syllable clicked, or other sounds may be louder than the playback'
+            text += '. Little was removed: check the template, or other sounds may be louder than the playback'
         print(text)
         self.set_instructions(note + text)
 

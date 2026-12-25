@@ -11,6 +11,10 @@ Sounds made close to the microphone (calls, hops, wing flaps) can be much
 louder than the playback. The fit is therefore repeated with less weight on
 the moments that the playback does not explain, see _fit_robust.
 
+The recording may hold only part of the playback: it can start or end during
+the playback, or the playback can start late or stop early. Only the stretch
+of the template that is found in the recording is fitted and subtracted.
+
 Not in the MATLAB version, which subtracts the template unchanged.
 """
 
@@ -28,7 +32,11 @@ RIDGE = 1e-4            # relative to template power; keeps the fit stable
 # removed_db: typical (median over 5 ms frames) drop in energy above 300 Hz, where
 #             the playback is louder than the background; higher is better
 # drift_ppm:  clock difference between template and recording
-Match = namedtuple('Match', 'estimate start removed_db drift_ppm')
+# used:       (first, last + 1) template sample that was found and subtracted
+# score:      how far the match stands out from chance; see MIN_SCORE
+Match = namedtuple('Match', 'estimate start removed_db drift_ppm used score')
+
+MIN_SCORE = 10.0        # below this the playback is probably not in the recording
 
 
 def resample(x, fs_from, fs_to):
@@ -70,10 +78,11 @@ def _frame_energy(x, idx):
     return np.bincount(idx, x ** 2) / np.bincount(idx)
 
 
-def _fit_robust(d, t, L, est, frame, rounds=5, iterations=12):
+def _fit_robust(d, t, L, est, frame, valid, rounds=5, iterations=12):
     """Refit the filter with frames weighted by 1 / (energy left in them).
 
-    ``est`` is the plain least-squares fit to start from. Each round solves the
+    ``est`` is the plain least-squares fit to start from; samples where
+    ``valid`` is 0 are ignored. Each round solves the
     weighted least-squares problem by conjugate gradients, preconditioned with
     the Toeplitz matrix of the weighted template.
     """
@@ -88,10 +97,11 @@ def _fit_robust(d, t, L, est, frame, rounds=5, iterations=12):
         return fft.irfft(np.conj(T) * fft.rfft(y, nf), nf)[:L]
 
     idx = np.arange(n) // frame
+    used = np.bincount(idx, valid) > 0
     h = np.zeros(L)
     for k in range(rounds):
         e = _frame_energy(d - est, idx)
-        w = (1 / (e + np.percentile(e, 10) + 1e-6 * np.mean(d ** 2)))[idx]
+        w = (1 / (e + np.percentile(e[used], 10) + 1e-6 * np.mean(d ** 2)))[idx] * valid
         w /= w.max()
         tw = t * np.sqrt(w[:len(t)])
         ac = signal.fftconvolve(tw, tw[::-1])[len(t) - 1:len(t) - 1 + L]
@@ -104,7 +114,7 @@ def _fit_robust(d, t, L, est, frame, rounds=5, iterations=12):
         p, gz = z, g @ z
         first = gz
         for _ in range(iterations):
-            if gz <= 1e-6 * first or gz <= 0:
+            if gz <= 1e-5 * first or gz <= 0:
                 break
             q = adjoint(w * apply(p)) + ridge * p
             a = gz / (p @ q)
@@ -128,55 +138,163 @@ def _removed_db(d, est, frame):
     return float(np.median(10 * np.log10(before / np.maximum(left[loud], before * 1e-12) + 1e-12)))
 
 
-def match_playback(raw, template, fs, lo, hi, filter_ms=40.0, pre_ms=3.0, max_drift_ppm=100.0):
-    """Fit ``template`` to the playback that starts within raw[lo:hi].
+def _level(x, fs):
+    """Local (20 ms) rms."""
+    return np.sqrt(np.maximum(ndimage.uniform_filter1d(x ** 2, max(int(0.02 * fs), 1), mode='constant'), 0))
+
+
+def _locate(d, t, fs):
+    """Best start of ``t`` relative to ``d`` (can be negative) and its score.
+
+    Both are first brought to an even level, so that loud sounds do not decide
+    and soft syllables count as much as loud ones. The correlation is divided
+    by the size of the template part that overlaps ``d``, so partly recorded
+    playbacks are compared fairly with complete ones.
+    """
+    lt, ld = _level(t, fs), _level(d, fs)
+    te = t / (lt + 0.02 * lt.max())
+    de = d / (ld + np.percentile(ld, 20) + 1e-6 * ld.max())
+    c = signal.correlate(de, te, 'full', method='fft')      # lags -(len(t)-1) ...
+    cs = np.r_[0, np.cumsum(te ** 2)]
+    lag = np.arange(len(c)) - (len(t) - 1)
+    overlap = cs[np.clip(len(d) - lag, 0, len(t))] - cs[np.clip(-lag, 0, len(t))]
+    r = np.abs(c) / np.sqrt(overlap + 0.01 * cs[-1])        # abs: polarity can differ
+    k = int(np.argmax(r))
+    return int(lag[k]), float(r[k] / (np.median(r) / 0.6745 + 1e-30))
+
+
+def _present(d, est, valid, frame, background):
+    """First and last + 1 sample of the stretch where ``est`` really is in ``d``.
+
+    Each frame votes for (subtracting lowers its energy) or against; the
+    stretch with the highest total is kept. An end is only cut off if the
+    votes against it are clear.
+    """
+    idx = np.arange(len(d)) // frame
+    v = np.log((_frame_energy(d * valid, idx) + background) /
+               (_frame_energy((d - est) * valid, idx) + background))
+    cs = np.r_[0, np.cumsum(v)]
+    low = np.minimum.accumulate(cs)
+    b = int(np.argmax(cs - low))
+    a = int(np.argmin(cs[:b + 1]))
+    if cs[b] - cs[a] < 5:       # nothing clearly found: no basis for cutting
+        return 0, len(d)
+    first = a * frame if cs[a] < -5 else 0
+    last = b * frame if cs[-1] - cs[b] < -5 else len(d)
+    return first, min(last, len(d))
+
+
+def match_playback(raw, template, fs, lo=0, hi=None, filter_ms=40.0, pre_ms=3.0, max_drift_ppm=100.0):
+    """Fit ``template`` to the playback in raw[lo:hi] (default: anywhere).
 
     raw and template must have the same sampling rate ``fs``. Returns a Match,
     or None if there is nothing to fit.
     """
     t = _highpass(template, fs)
-    lo, hi = max(int(lo), 0), min(int(hi), len(raw))
+    lo, hi = max(int(lo), 0), len(raw) if hi is None else min(int(hi), len(raw))
     if hi - lo < 2 or not np.any(t):
         return None
     d = _highpass(raw, fs)
-    # abs: the polarity can differ between recording set-ups
-    r = np.abs(signal.correlate(d[lo:hi], t, 'full', method='fft'))
-    start = lo + int(np.argmax(r)) - (len(t) - 1)
+    if not np.any(d[lo:hi]):
+        return None
+    lag, score = _locate(d[lo:hi], t, fs)
 
-    # a filter that is long compared to the template would also fit (and so
-    # remove) sounds that are not part of the playback
-    L = max(min(int(round(filter_ms * fs / 1000)), len(t) // 10), 1)
-    start -= min(int(round(pre_ms * fs / 1000)), L - 1)
-    n = len(t) + L - 1
-    seg = np.zeros(n)
+    pre = int(round(pre_ms * fs / 1000))
+    longest = max(int(round(filter_ms * fs / 1000)), 1)
+    start = lo + lag - pre
+    n = len(t) + longest - 1
+    seg, valid = np.zeros(n), np.zeros(n)
     a, b = max(start, 0), min(start + n, len(d))
     if b <= a:
         return None
     seg[a - start:b - start] = d[a:b]
-    energy = seg @ seg
-    if energy <= 0:
-        return None
+    valid[a - start:b - start] = 1
+    frame = max(int(round(0.005 * fs)), 1)
+    background = np.percentile(_frame_energy(d, np.arange(len(d)) // frame), 10) + 1e-6 * np.mean(seg ** 2)
 
     coef = ndimage.spline_filter1d(t, order=5, mode='constant')
+    # template samples that can be in the recording
+    used = (max(-start - pre, 0), min(len(t), len(d) - start - pre))
 
-    def attempt(ppm):
-        est = _fit(seg, t if ppm == 0 else _stretch(coef, ppm), L)
-        return np.sum((seg - est) ** 2), est
+    def part(ppm):
+        return (t if ppm == 0 else _stretch(coef, ppm))[used[0]:used[1]]
 
-    best_ppm, (best, est) = 0.0, attempt(0.0)
-    if max_drift_ppm > 0:
+    def filter_length():
+        # a filter that is long compared to the template would also fit (and
+        # so remove) sounds that are not part of the playback
+        return max(min(longest, (used[1] - used[0]) // 10), min(pre + 1, longest))
+
+    def fit(ppm):
+        L = filter_length()
+        w = slice(used[0], used[1] + L - 1)
+        est = np.zeros(n)
+        est[w] = _fit(seg[w], part(ppm), L)
+        return est
+
+    def refit(ppm, est, rounds):
+        L = filter_length()
+        w = slice(used[0], used[1] + L - 1)
+        new = np.zeros(n)
+        new[w] = _fit_robust(seg[w], part(ppm), L, est[w], frame, valid[w], rounds)
+        return new
+
+    def shrink(est):
+        """Drop template ends that are not in the recording; True if changed."""
+        nonlocal used
+        first, last = _present(seg, est, valid, frame, background)
+        new = (max(used[0], first - pre if first > 0 else 0),
+               min(used[1], last - pre if last < n else len(t)))
+        if new[1] - new[0] < frame or new == used:
+            return False
+        used = new
+        # the end of a dropped part must not influence the fit
+        valid[:max(first, 0)] = 0
+        valid[last:] = 0
+        return True
+
+    if used[1] - used[0] < frame:
+        return None
+    est = fit(0.0)
+    for _ in range(3):
+        if not shrink(refit(0.0, est, 2)):
+            break
+        est = fit(0.0)
+
+    ppm = 0.0
+    def energy_left(ppm):
+        # as fit(), but without computing the estimate: for a least-squares
+        # filter h the energy left is |d|^2 - h . xcorr(d, t)
+        L = filter_length()
+        x = part(ppm)
+        X = fft.rfft(x, nf)
+        ac = fft.irfft(np.abs(X) ** 2, nf)[:L]
+        xc = fft.irfft(np.conj(X) * D, nf)[:L]
+        ac[0] *= 1 + RIDGE
+        return -(linalg.solve_toeplitz(ac, xc) @ xc)
+
+    if max_drift_ppm > 0 and used[1] - used[0] >= fs:     # too small to measure in under 1 s
         # coarse to fine search of the clock difference
+        w = slice(used[0], used[1] + filter_length() - 1)
+        nf = fft.next_fast_len(2 * (w.stop - w.start), real=True)
+        D = fft.rfft((seg * valid)[w], nf)
+        best = energy_left(0.0)
         step = max_drift_ppm / 5
         grid = np.arange(-5, 6) * step
         for _ in range(4):
-            for ppm in grid:
-                if ppm == best_ppm or abs(ppm) > max_drift_ppm:
+            for p in grid:
+                if p == ppm or abs(p) > max_drift_ppm:
                     continue
-                left, e = attempt(ppm)
+                left = energy_left(p)
                 if left < best:
-                    best, best_ppm, est = left, float(ppm), e
+                    best, ppm = left, float(p)
             step /= 3
-            grid = best_ppm + np.array([-2, -1, 1, 2]) * step
-    frame = max(int(round(0.005 * fs)), 1)
-    est = _fit_robust(seg, t if best_ppm == 0 else _stretch(coef, best_ppm), L, est, frame)
-    return Match(est, start, _removed_db(seg, est, frame), best_ppm)
+            grid = ppm + np.array([-2, -1, 1, 2]) * step
+
+        est = fit(ppm)
+
+    for _ in range(3):
+        est = refit(ppm, est, 4)
+        if not shrink(est):
+            break
+    ok = valid > 0
+    return Match(est, start, _removed_db(seg[ok], est[ok], frame), ppm, used, score)

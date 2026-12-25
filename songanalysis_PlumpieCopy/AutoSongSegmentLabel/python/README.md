@@ -130,7 +130,11 @@ MATLAB:
     a speaker. It fits a short filter that corrects volume, timing, echoes
     and speaker/microphone response, plus a small clock difference, and
     subtracts the fitted template (`assl/subtraction.py`). Moments with
-    louder sounds that are not playback count less in the fit. The template can
+    louder sounds that are not playback count less in the fit. After *Subtract
+    Template*, press enter to find the playback anywhere in the file (no
+    syllables needed) or click a syllable to look only around it. The template
+    can hold several repeats: if the start or end of the playback is missing
+    from the recording, only the part that is there is subtracted. The template can
     come from another session if it is the same playback sound. *Filter (ms)*
     is the filter length (at most 1/10 of the template); try longer in echoey
     rooms. The dB removed is shown in the instructions line. Switch it off to

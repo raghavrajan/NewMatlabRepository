@@ -279,6 +279,12 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     before = r.TemplateAlignment
     r.IncreaseAlignmentButton_Callback()
     assert r.TemplateAlignment == before + round(fs / 1000)
+    # enter instead of a click: finds the template anywhere in the file
+    found = r.TemplateAlignment
+    gui.clicks = [None]
+    r.SubtractTemplate_Callback()
+    assert abs(r.TemplateAlignment - (found - round(fs / 1000))) <= 2 and not gui.msgs
+    assert np.std(r.NewRawData[s]) < 0.1 * np.std(raw[s])
     # saving: same length and amplitudes, never over the original recording
     import soundfile as sf
     from assl.gui import common as C
@@ -294,8 +300,9 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     r.SaveSubtractedSound_Callback()                      # 'clean' -> existing clean.wav
     assert 'already exists' in gui.msgs.pop()
     # an alignment found in one file is not applied to the next
+    before = r.TemplateAlignment
     r.NextFileButton_Callback()
     r.SaveSubtractedSound_Callback()
     assert 'first' in gui.msgs.pop()
     r.IncreaseAlignmentButton_Callback()
-    assert r.TemplateAlignment == before + round(fs / 1000)
+    assert r.TemplateAlignment == before
