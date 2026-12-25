@@ -290,8 +290,15 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     from assl.gui import common as C
     source = os.path.join(r.R.FileDir[r.F], r.R.FileName[r.F])
     original = open(source, 'rb').read()
-    monkeypatch.setattr(C, 'uiputfile', lambda *a, **k: (os.path.basename(source), os.path.dirname(source)))
+    suggested = []
+
+    def pick_original(parent, title, filt, start):
+        suggested.append(start)
+        return os.path.basename(source), os.path.dirname(source)
+
+    monkeypatch.setattr(C, 'uiputfile', pick_original)
     r.SaveSubtractedSound_Callback()
+    assert suggested == [source[:-4] + '_templatesubtracted.wav']
     assert 'overwrite' in gui.msgs.pop() and open(source, 'rb').read() == original
     monkeypatch.setattr(C, 'uiputfile', lambda *a, **k: ('clean', str(tmp_path)))
     r.SaveSubtractedSound_Callback()

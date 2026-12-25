@@ -255,7 +255,7 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
             return
         source = os.path.join(self.R.FileDir[self.F], self.R.FileName[self.F])
         stem = source[:-4] if source.lower().endswith('.wav') else source
-        fn, d = C.uiputfile(self, 'Save subtracted sound', 'WAV files (*.wav)', stem + '.subtracted.wav')
+        fn, d = C.uiputfile(self, 'Save subtracted sound', 'WAV files (*.wav)', stem + '_templatesubtracted.wav')
         if not fn:
             return
         path = os.path.join(d, fn)
