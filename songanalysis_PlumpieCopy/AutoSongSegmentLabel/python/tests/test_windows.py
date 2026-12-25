@@ -243,6 +243,7 @@ def test_subtraction(main, gui, qapp, tmp_path):
     # syllables 2-3 plus 0.1 s before and after
     assert len(tmpl) / fs == pytest.approx(off[2] - on[1] + 0.2, abs=0.002)
 
+    r.MatchTemplateToggle.setChecked(False)               # as MATLAB
     gui.clicks = [((on[1] + off[1]) / 2, 1)]
     r.SubtractTemplate_Callback()
     raw, fs, _t, _la = r.file_data()
@@ -254,3 +255,31 @@ def test_subtraction(main, gui, qapp, tmp_path):
     assert r.TemplateAlignment - 1 == a + round(fs / 1000)
     r.DecreaseAlignmentButton_Callback()
     assert r.TemplateAlignment - 1 == a
+
+
+def test_matched_subtraction_window(main, gui, qapp, tmp_path):
+    """Template at another volume, polarity and sampling rate."""
+    from scipy.signal import resample_poly
+    from assl.gui.review_subtraction import ReviewTemplateMatchingSubtractionWindow as W
+    r = _show(W(main.ASSL.copy()), qapp)
+    on, off = r.onsets / 1000, r.offsets / 1000
+    raw, fs, _t, _la = r.file_data()
+    a, b = int((on[1] - 0.1) * fs), int((off[2] + 0.1) * fs)
+    sio.savemat(str(tmp_path / 'other.mat'), {'RawData': -0.4 * resample_poly(raw[a:b], 1, 2), 'Fs': fs / 2})
+    gui.getfile = ('other.mat', str(tmp_path))
+    r.ChooseSubtractionTemplate_Callback()
+    gui.clicks = [((on[1] + off[1]) / 2, 1)]
+    r.SubtractTemplate_Callback()
+    assert not gui.msgs
+    assert 'resampled' in r.InstructionsTextLabel.text() and 'removed' in r.InstructionsTextLabel.text()
+    s = slice(int(on[1] * fs), int(off[2] * fs))
+    assert np.std(r.NewRawData[s]) < 0.1 * np.std(raw[s])
+    # outside the playback nothing changes
+    assert np.allclose(r.NewRawData[:a - 4410], raw[:a - 4410] - np.median(raw))
+    before = r.TemplateAlignment
+    r.IncreaseAlignmentButton_Callback()
+    assert r.TemplateAlignment == before + round(fs / 1000)
+    # an alignment found in one file is not applied to the next
+    r.NextFileButton_Callback()
+    r.IncreaseAlignmentButton_Callback()
+    assert r.TemplateAlignment == before + round(fs / 1000)

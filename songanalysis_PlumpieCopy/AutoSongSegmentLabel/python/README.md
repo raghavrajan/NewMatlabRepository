@@ -126,6 +126,15 @@ MATLAB:
     subtracted it from a time in ms.
   * *Increase/Decrease alignment* (empty in MATLAB) shift the subtracted
     template by 1 ms and recompute.
+  * *Match to playback* (on by default, not in MATLAB) is for playbacks from
+    a speaker. It fits a short filter that corrects volume, timing, echoes
+    and speaker/microphone response, plus a small clock difference, and
+    subtracts the fitted template (`assl/subtraction.py`). The template can
+    come from another session if it is the same playback sound. *Filter (ms)*
+    is the filter length (at most 1/10 of the template); try longer in echoey
+    rooms. The dB removed is shown in the instructions line. Switch it off to
+    subtract the template unchanged, as MATLAB does.
+  * A template with another sampling rate is resampled to that of the song.
 * **Adjust syllable boundaries.** MATLAB hard-coded 32 samples/ms and a
   160-sample search window, which is only right at 32 kHz. Both now scale
   with Fs, so results at 32 kHz are unchanged.

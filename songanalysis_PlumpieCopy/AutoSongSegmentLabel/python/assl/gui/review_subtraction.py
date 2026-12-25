@@ -2,7 +2,8 @@
 
 Port of ASSLReviewTemplateMatching_WithSubtraction2.m/.fig. All review
 functions are inherited from the review window; this adds the subtraction
-template panel.
+template panel. "Match to playback" (not in MATLAB) fits the template to the
+recording before subtracting it, see ../subtraction.py.
 """
 
 import os
@@ -11,7 +12,7 @@ import numpy as np
 import scipy.io as sio
 from scipy import signal
 
-from .. import dsp
+from .. import dsp, subtraction
 from . import common as C
 from .review_template_matching import ReviewTemplateMatchingWindow
 
@@ -20,6 +21,7 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
     TITLE = 'ASSLReviewTemplateMatching_WithSubtraction2'
 
     ALIGN_STEP_MS = 1.0
+    POOR_MATCH_DB = 6.0
 
     def __init__(self, ASSL, parent=None):
         C.Window.__init__(self, self.TITLE, size_chars=(208.29, 49.31), parent=parent)
@@ -28,6 +30,8 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         self.TemplatePrePostTime = float(self.TemplatePrePostTimeEdit.text())
         self.SubTemplate = None
         self.TemplateAlignment = None
+        self.SubEstimate = None     # what is subtracted, starting at TemplateAlignment
+        self.SubFile = None         # file index it belongs to
         self._opening()
 
     def _build(self):
@@ -41,6 +45,9 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         P(B('Choose Subtraction Template', self.ChooseSubtractionTemplate_Callback), [0.5912, 0.7278, 0.1804, 0.0349])
         P(B('Create Subtraction Template', self.CreateSubtractionTemplate_Callback), [0.5919, 0.6861, 0.1804, 0.0349])
         P(B('Subtract Template', self.SubtractTemplate_Callback), [0.7901, 0.7278, 0.1804, 0.0349])
+        self.MatchTemplateToggle = P(C.toggle('Match to playback', checked=True), [0.7901, 0.6906, 0.0745, 0.0349])
+        P(C.text_label('Filter (ms)'), [0.7901, 0.6467, 0.0440, 0.0259])
+        self.FilterLengthEdit = P(C.edit('40'), [0.8355, 0.6433, 0.0291, 0.0349])
         P(B('Increase alignment', self.IncreaseAlignmentButton_Callback), [0.8683, 0.6489, 0.1015, 0.0349])
         P(B('Decrease alignment', self.DecreaseAlignmentButton_Callback), [0.8683, 0.6906, 0.1015, 0.0349])
         P(C.text_label('Extra pre and post time (sec)'), [0.5919, 0.6467, 0.1379, 0.0259])
@@ -133,24 +140,55 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         start = self.onsets[k]
         raw, fs, _t, _la = self.file_data()
         traw, tfs = self.SubTemplate
+        note = ''
+        if tfs != fs:
+            note = 'Template resampled from %g to %g Hz. ' % (tfs, fs)
+            traw = subtraction.resample(traw, tfs, fs)
         pp = self.TemplatePrePostTime
         si = int(np.ceil((start / 1000 - pp * 5) * fs)) if start / 1000 > pp * 5 else 1
-        ei = min(int(np.floor((start / 1000 + len(traw) / tfs + 2 * pp) * fs)), len(raw))
+        ei = min(int(np.floor((start / 1000 + len(traw) / fs + 2 * pp) * fs)), len(raw))
+        if self.MatchTemplateToggle.isChecked():
+            self._subtract_matched(raw, fs, traw, si, ei, note)
+            return
         seg = raw[si - 1:ei]
         r = signal.correlate(seg, traw, 'full', method='auto')
         lag = int(np.argmax(r)) - (len(traw) - 1)
         self.TemplateAlignment = lag + si     # 1-based sample index, as MATLAB
+        self.SubEstimate = traw - np.median(raw)
+        self.SubFile = self.F
         self._apply_subtraction(play=True)
+        self.set_instructions(note + 'Template subtracted unchanged')
+
+    def _subtract_matched(self, raw, fs, traw, si, ei, note):
+        try:
+            filter_ms = float(self.FilterLengthEdit.text())
+        except ValueError:
+            filter_ms = 0
+        if not filter_ms > 0:
+            C.msgbox('Filter length should be a number of ms above 0', parent=self)
+            return
+        m = subtraction.match_playback(raw, traw, fs, si - 1, ei, filter_ms)
+        if m is None:
+            C.msgbox('Nothing to subtract: the template or this part of the song is empty', parent=self)
+            return
+        self.SubEstimate = m.estimate
+        self.TemplateAlignment = m.start + 1
+        self.SubFile = self.F
+        self._apply_subtraction(play=True)
+        text = 'Matched template removed %.1f dB (clock difference %.0f ppm)' % (m.removed_db, m.drift_ppm)
+        if m.removed_db < self.POOR_MATCH_DB:
+            text += '. Little was removed: check the template and the syllable clicked, or other sounds may be louder than the playback'
+        print(text)
+        self.set_instructions(note + text)
 
     def _apply_subtraction(self, play=False):
         raw, fs, _t, _la = self.file_data()
-        traw, _tfs = self.SubTemplate
-        tmpl = np.full(len(raw), np.median(raw))
+        est = self.SubEstimate
+        new = raw - np.median(raw)
         a = self.TemplateAlignment - 1
-        lo, hi = max(a, 0), min(a + len(traw), len(raw))
+        lo, hi = max(a, 0), min(a + len(est), len(raw))
         if hi > lo:
-            tmpl[lo:hi] = traw[lo - a:hi - a]
-        new = raw - tmpl
+            new[lo:hi] -= est[lo - a:hi - a]
         self.NewRawData = new
         R = self.R
         self.sync_zoom_from_axes()
@@ -185,7 +223,7 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
 
     def _shift_alignment(self, ms):
         # Empty callbacks in the MATLAB GUI; here they nudge the template.
-        if self.SubTemplate is None or self.TemplateAlignment is None:
+        if self.SubEstimate is None or self.SubFile != self.F:
             return
         _raw, fs, _t, _la = self.file_data()
         self.TemplateAlignment += int(round(ms * fs / 1000))
