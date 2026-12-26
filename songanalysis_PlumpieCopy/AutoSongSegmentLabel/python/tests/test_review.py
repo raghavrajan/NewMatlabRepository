@@ -136,3 +136,38 @@ def test_return_to_main(review, main, gui):
     review.ReturnEditedSyllablesButton_Callback()
     assert main.ASSL.SyllLabels[0] == '0x00000'
     assert gui.msgs[-1] == 'Returned edit syllable details to Auto Song Segment Label'
+
+
+def test_resolution_toggle(review, qapp, monkeypatch):
+    """Text follows every click at once; quick clicks draw only the last choice."""
+    import time
+    from assl.gui import common as C
+    computed = []
+    original = C.song_spectrogram
+    monkeypatch.setattr(C, 'song_spectrogram', lambda s, fs, mode: computed.append(mode) or original(s, fs, mode))
+
+    def settle():
+        end = time.time() + 0.3
+        while time.time() < end:
+            qapp.processEvents()
+
+    button, image = review.LoResHiResToggle, review.ReviewSpecAxis.spec_image
+    ax = review.ReviewSpecAxis.ax
+    ax.set_xlim(0.5, 1.5)                                   # zoomed with the toolbar
+    n_low = image.get_array().shape[1]
+    for k in range(5):
+        button.click()
+        assert button.text() == ('High Res Spectrogram' if k % 2 == 0 else 'Low Res Spectrogram')
+    assert computed == []
+    settle()
+    assert computed == ['hi'] and image.get_array().shape[1] > 5 * n_low
+    assert ax.get_xlim() == (0.5, 1.5) and review.ReviewSpecAxis.spec_image is image
+    button.click()
+    settle()
+    button.click()
+    settle()
+    assert computed == ['hi'] and button.isChecked()       # both kept in memory
+    button.click()
+    button.click()
+    settle()
+    assert image.get_array().shape[1] > 5 * n_low           # back where it was

@@ -285,10 +285,11 @@ def spectrogram_idx(rawsong, fs, overlap_frac=0.95, f_low=300, f_high=10000):
     noverlap = int(matlab_round(overlap_frac * nfft))
     if len(filt) < nfft:
         filt = np.concatenate([filt, np.zeros(nfft - len(filt))])
-    freq, _t, spect = signal.stft(filt, fs=fs, window=win, nperseg=nfft, noverlap=noverlap,
-                                  nfft=nfft, boundary=None, padded=False, detrend=False,
-                                  return_onesided=True)
-    return scale_spect(spect), freq
+    frames = np.lib.stride_tricks.sliding_window_view(filt, nfft)[::max(nfft - noverlap, 1)]
+    spect = np.empty((nfft // 2 + 1, len(frames)), dtype=np.float32)
+    for a in range(0, len(frames), 2048):       # in pieces: much faster for long files
+        spect[:, a:a + 2048] = np.abs(np.fft.rfft(frames[a:a + 2048] * win, axis=1)).T
+    return scale_spect(spect), np.fft.rfftfreq(nfft, 1 / fs)
 
 
 # --------------------------------------------------------------------------

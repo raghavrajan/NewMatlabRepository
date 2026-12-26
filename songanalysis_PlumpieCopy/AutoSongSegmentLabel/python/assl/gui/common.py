@@ -489,17 +489,21 @@ def spect_cmap(floor=-55, ceil=0, brightness=2, name='hot', gamma='classic'):
     return ListedColormap(dsp.make_map(floor, ceil, brightness, name, gamma))
 
 
+def song_spectrogram(raw, fs, mode):
+    return dsp.spectrogram_idx(raw, fs, {'hi': 0.95, 'lo': 0.3, 'songvar': 0.99}[mode])
+
+
 def plot_spectrogram(canvas, raw, fs, t_start=0.0, mode='hi', floor=-55, ceil=0, brightness=2,
-                     xlim=None, ylabel=False, hide_ticks=True):
+                     xlim=None, ylabel=False, hide_ticks=True, spect=None):
     """Draw a song spectrogram the way the MATLAB plotting functions do.
 
     mode: 'hi' (PlotSpectrogramInAxis, 95% overlap), 'lo' (LowRes, 30%
     overlap, floor -50, ceil 10, range 1.2), or 'songvar' (99% overlap).
-    ``t_start`` is the time (s) of the first sample of ``raw``.
+    ``t_start`` is the time (s) of the first sample of ``raw``. ``spect`` is the
+    result of song_spectrogram() if it was computed before.
     """
     ax = canvas.ax
-    overlap = {'hi': 0.95, 'lo': 0.3, 'songvar': 0.99}[mode]
-    idx, freq = dsp.spectrogram_idx(raw, fs, overlap)
+    idx, freq = song_spectrogram(raw, fs, mode) if spect is None else spect
     t0 = t_start
     t1 = t_start + (len(raw) - 1) / fs
     if mode == 'lo':

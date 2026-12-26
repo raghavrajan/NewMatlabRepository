@@ -10,6 +10,7 @@ and the Next/Prev time and file callbacks.
 
 
 import numpy as np
+from PyQt5 import QtCore, QtWidgets
 
 from . import common as C
 
@@ -129,6 +130,20 @@ class ReviewBase(C.Window):
     def spec_canvases(self):
         return [self.ReviewSpecAxis, self.ReviewLabelAxis, self.ReviewAmplitudeAxis]
 
+    _shown = None           # (sound, fs) in the spectrogram axis
+    _shown_spects = None    # its spectrograms computed so far, by mode
+    _drawn_res = None       # LoResHiRes of the spectrogram on screen
+    _res_timer = None
+
+    def shown_spectrogram(self, sound, fs, mode):
+        """Spectrogram of the sound to show; kept until another sound is shown."""
+        if self._shown is None or self._shown[0] is not sound:
+            self._shown, self._shown_spects = (sound, fs), {}
+        if mode not in self._shown_spects:
+            self._shown_spects[mode] = C.song_spectrogram(sound, fs, mode)
+        self._drawn_res = 0 if mode == 'lo' else 1
+        return self._shown_spects[mode]
+
     def update_filename_label(self):
         R = self.R
         self.SongFileNameTextLabel.setText('Song File Name : %s : #%d of %d files'
@@ -143,7 +158,8 @@ class ReviewBase(C.Window):
 
         spec.clear()
         mode = 'hi' if self.LoResHiRes == 1 else 'lo'
-        C.plot_spectrogram(spec, raw, fs, 0.0, mode, self.SpectFloor, self.SpectCeil, self.Brightness)
+        C.plot_spectrogram(spec, raw, fs, 0.0, mode, self.SpectFloor, self.SpectCeil, self.Brightness,
+                           spect=self.shown_spectrogram(raw, fs, mode))
         for a, b in zip(onsets, offsets):
             spec.ax.plot([a, a, b, b], [300, 7000, 7000, 300], 'b', lw=0.8)
         spec_lim = [time[0], time[-1], 300, 8000]
@@ -360,10 +376,34 @@ class ReviewBase(C.Window):
         self.Brightness = self.BrightnessSlider.floatValue()
         C.adjust_spectrogram(self.ReviewSpecAxis, self.SpectFloor, self.SpectCeil, self.Brightness)
 
+    def show_resolution_on_toggle(self):
+        self.LoResHiResToggle.setChecked(self.LoResHiRes == 1)
+        self.LoResHiResToggle.setText('High Res Spectrogram' if self.LoResHiRes else 'Low Res Spectrogram')
+
     def LoResHiResToggle_Callback(self):
         self.LoResHiRes = 1 if self.LoResHiResToggle.isChecked() else 0
-        self.LoResHiResToggle.setText('High Res Spectrogram' if self.LoResHiRes else 'Low Res Spectrogram')
-        self.replot(keep_zoom=True)
+        self.show_resolution_on_toggle()
+        self.LoResHiResToggle.repaint()     # now, not after the slow drawing
+        # draw once the clicks made so far are handled, so that several quick
+        # clicks draw only the last choice
+        if self._res_timer is None:
+            self._res_timer = QtCore.QTimer(self)
+            self._res_timer.setSingleShot(True)
+            self._res_timer.timeout.connect(lambda: C.run_callback(self.draw_resolution))
+        self._res_timer.start(50)
+
+    def draw_resolution(self):
+        """Swap the spectrogram image; zoom, lines and other axes stay as they are."""
+        im = self.ReviewSpecAxis.spec_image
+        if im is None or self._shown is None or self._drawn_res == self.LoResHiRes:
+            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            idx, _freq = self.shown_spectrogram(*self._shown, 'hi' if self.LoResHiRes else 'lo')
+            im.set_data(idx)
+            self.ReviewSpecAxis.draw()
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
 
     def PlayFileButton_Callback(self):
         raw, fs, _t, _la = self.file_data()

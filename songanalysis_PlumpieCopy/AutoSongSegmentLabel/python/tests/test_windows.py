@@ -276,6 +276,12 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     assert np.std(r.NewRawData[s]) < 0.1 * np.std(raw[s])
     # outside the playback nothing changes
     assert np.allclose(r.NewRawData[:a - 4410], raw[:a - 4410] - np.median(raw))
+    # drawn in high resolution, and the button says so; low resolution then
+    # shows the subtracted sound too
+    assert r.LoResHiResToggle.isChecked() and r.LoResHiResToggle.text() == 'High Res Spectrogram'
+    r.LoResHiResToggle.click()
+    r.draw_resolution()
+    assert r._shown[0] is r.NewRawData and r._drawn_res == 0
     before = r.TemplateAlignment
     r.IncreaseAlignmentButton_Callback()
     assert r.TemplateAlignment == before + round(fs / 1000)

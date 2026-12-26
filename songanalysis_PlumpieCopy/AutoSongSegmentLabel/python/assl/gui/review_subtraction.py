@@ -222,7 +222,10 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
         spec.clear()
         # 99% overlap (as MATLAB) takes long and over 1 GB for long recordings
         mode = 'songvar' if len(new) / fs <= 10 else 'hi'
-        C.plot_spectrogram(spec, new, fs, 1 / fs, mode, self.SpectFloor, self.SpectCeil, self.Brightness)
+        C.plot_spectrogram(spec, new, fs, 1 / fs, mode, self.SpectFloor, self.SpectCeil, self.Brightness,
+                           spect=self.shown_spectrogram(new, fs, mode))
+        self.LoResHiRes = 1         # the subtracted sound is drawn in high resolution
+        self.show_resolution_on_toggle()
         spec.ax.set_xlim(Z[0], Z[1])
         spec.draw_idle()
         la = dsp.log_amplitude_aronov_fee(new, fs, R.FFTWinSizeSegmenting, R.FFTWinOverlapSegmenting,
