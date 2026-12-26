@@ -9,9 +9,11 @@
   buttons (1/2/3) and typed keys (character codes), and stops on Enter.
 """
 
+import atexit
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import numpy as np
@@ -527,6 +529,47 @@ def adjust_spectrogram(canvas, floor, ceil, brightness, name='hot', gamma='class
 # Sound playback (soundsc)
 # --------------------------------------------------------------------------
 
+_sound = {'dir': None, 'count': 0, 'process': None, 'warned': False}
+
+
+def _play_sounddevice(y, fs):
+    """Play through the sounddevice package (Linux, macOS and Windows)."""
+    import sounddevice as sd
+    try:
+        sd.play(y, fs)
+    except sd.PortAudioError:
+        # some sound cards refuse unusual sampling rates: use their own rate
+        from ..subtraction import resample
+        own = int(sd.query_devices(kind='output')['default_samplerate'])
+        if own == fs:
+            raise
+        z = resample(y, fs, own)
+        sd.play((z / max(1.0, np.max(np.abs(z)))).astype(np.float32), own)
+
+
+def _play_system(y, fs):
+    """Play with what the operating system provides."""
+    import soundfile as sf
+    if _sound['dir'] is None:       # removed when the program ends
+        _sound['dir'] = tempfile.mkdtemp(prefix='assl_')
+        atexit.register(shutil.rmtree, _sound['dir'], ignore_errors=True)
+    _sound['count'] += 1
+    path = os.path.join(_sound['dir'], 'sound%d.wav' % _sound['count'])
+    if sys.platform == 'win32':
+        import winsound
+        sf.write(path, y, fs, subtype='PCM_16')
+        winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+        return
+    commands = [['afplay'], ['paplay'], ['aplay', '-q'], ['ffplay', '-nodisp', '-autoexit']]
+    command = next((c for c in commands if shutil.which(c[0])), None)
+    if command is None:
+        raise RuntimeError('no sound player found')
+    sf.write(path, y, fs, subtype='PCM_16')
+    if _sound['process'] is not None and _sound['process'].poll() is None:
+        _sound['process'].terminate()       # a new sound replaces the old one
+    _sound['process'] = subprocess.Popen(command + [path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def soundsc(data, fs):
     """Play scaled sound, like MATLAB soundsc."""
     data = np.asarray(data, dtype=float)
@@ -534,18 +577,15 @@ def soundsc(data, fs):
         return
     m = np.max(np.abs(data)) or 1.0
     y = (data / m * 0.99).astype(np.float32)
-    try:
-        import sounddevice as sd
-        sd.play(y, int(round(fs)))
-        return
-    except Exception:
-        pass
-    player = shutil.which('paplay') or shutil.which('aplay') or shutil.which('ffplay')
-    if player is None:
-        print('No audio playback method available')
-        return
-    import soundfile as sf
-    tmp = tempfile.NamedTemporaryFile(suffix='.wav', delete=False)
-    sf.write(tmp.name, y, int(round(fs)))
-    args = [player, tmp.name] if 'ffplay' not in player else [player, '-nodisp', '-autoexit', tmp.name]
-    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    errors = []
+    for play in (_play_sounddevice, _play_system):
+        try:
+            play(y, int(round(fs)))
+            return
+        except Exception as e:      # e.g. not installed, no sound card
+            errors.append(str(e))
+    print('Could not play sound: %s' % '; '.join(errors))
+    if not _sound['warned']:        # once: subtraction also plays its result
+        _sound['warned'] = True
+        msgbox('Could not play sound. Check the sound output of this computer, or install the '
+               'player with: pip install sounddevice\n\n' + '\n'.join(errors))

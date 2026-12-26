@@ -14,8 +14,9 @@ python -m assl
 ```
 
 Requirements: Python ≥ 3.9, `numpy`, `scipy`, `matplotlib`, `PyQt5`,
-`soundfile`. Optional: `sounddevice` (audio playback; otherwise `paplay`,
-`aplay` or `ffplay` is used) and KlustaKwik on the PATH (clustering).
+`soundfile`. Optional: `sounddevice` (audio playback on any system; otherwise
+the player that comes with Windows or macOS, or `paplay`, `aplay` or `ffplay`
+on Linux, is used) and KlustaKwik on the PATH (clustering).
 
 `python -m assl` sets `QT_PLUGIN_PATH` automatically when PyQt5 has picked up
 a different Qt library than its own (this happens in the miniconda
@@ -66,6 +67,7 @@ clicks, key presses and dialogs are scripted (see `ScriptedGui` in
 | `tests/test_core.py` | segmentation, YIN FF, template matching, note files, bouts |
 | `tests/test_main_window.py` | loading, segmenting, features (save/reload, stale-cache check), outputs, Save/Load Data, opening every sub-window, summary report |
 | `tests/test_review.py` | every editing operation of the Review labelling window |
+| `tests/test_sound.py` | sound playback on Linux, macOS and Windows (simulated players) |
 | `tests/test_windows.py` | Label Songs + template creation + template matching, TM results, Pick Bouts, Plot Features, FF boundaries, boundary adjustment, Analyze Syllables, subtraction |
 | `tests/test_matlab_compat.py` | Python segmentation vs. note files made by the MATLAB GUI (optional, see below) |
 
