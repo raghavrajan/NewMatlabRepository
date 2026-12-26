@@ -249,7 +249,12 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
             C.soundsc(new[a - 1:b], fs)
 
     def SaveSubtractedSound_Callback(self):
-        """Save the whole file after subtraction (same length and amplitude)."""
+        """Save the file after subtraction and, separately, what was subtracted.
+
+        <name>_templatesubtracted.wav is the recording without the playback,
+        <name>_restsubtracted.wav only the playback. Both have the length and
+        amplitudes of the recording.
+        """
         if self.SubEstimate is None or self.SubFile != self.F:
             C.msgbox('Subtract a template from this file first', parent=self)
             return
@@ -264,13 +269,23 @@ class ReviewTemplateMatchingSubtractionWindow(ReviewTemplateMatchingWindow):
             if os.path.exists(path):      # the dialog only asked about the name typed
                 C.msgbox('%s already exists. Choose another name' % path, parent=self)
                 return
-        if os.path.exists(path) and os.path.exists(source) and os.path.samefile(path, source):
+        stem = path[:-4]
+        if stem.endswith('_templatesubtracted'):
+            stem = stem[:-len('_templatesubtracted')]
+        rest_path = stem + '_restsubtracted.wav'
+        if os.path.exists(rest_path) and not os.path.exists(path):
+            C.msgbox('%s already exists. Choose another name' % rest_path, parent=self)
+            return
+        if os.path.exists(source) and any(os.path.exists(p) and os.path.samefile(p, source) for p in (path, rest_path)):
             C.msgbox('This would overwrite the original recording. Choose another name', parent=self)
             return
-        _raw, fs, _t, _la = self.file_data()
+        raw, fs, _t, _la = self.file_data()
+        # what was subtracted, without the constant offset of the recording
+        rest = raw - np.median(raw) - self.NewRawData
         # float: keeps the amplitudes of the recording and cannot clip
         sf.write(path, self.NewRawData, int(round(fs)), subtype='FLOAT')
-        text = 'Saved subtracted sound to %s' % path
+        sf.write(rest_path, rest, int(round(fs)), subtype='FLOAT')
+        text = 'Saved subtracted sound to %s and the playback alone to %s' % (path, os.path.basename(rest_path))
         if np.max(np.abs(self.NewRawData)) > 1:
             text += '. Amplitudes exceed 1, so some audio players will distort it'
         print(text)

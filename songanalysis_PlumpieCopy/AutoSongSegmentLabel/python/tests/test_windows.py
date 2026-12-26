@@ -304,6 +304,15 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     r.SaveSubtractedSound_Callback()
     saved, saved_fs = sf.read(str(tmp_path / 'clean.wav'))
     assert saved_fs == fs and np.allclose(saved, r.NewRawData, atol=1e-6)
+    rest, _fs = sf.read(str(tmp_path / 'clean_restsubtracted.wav'))
+    assert np.allclose(rest + saved, raw - np.median(raw), atol=1e-6)
+    assert not np.any(rest[:a - 4410])                    # silent outside the playback
+    # an existing playback file is not replaced without asking
+    (tmp_path / 'x_restsubtracted.wav').write_bytes(b'keep')
+    monkeypatch.setattr(C, 'uiputfile', lambda *a, **k: ('x_templatesubtracted.wav', str(tmp_path)))
+    r.SaveSubtractedSound_Callback()
+    assert 'already exists' in gui.msgs.pop() and not (tmp_path / 'x_templatesubtracted.wav').exists()
+    monkeypatch.setattr(C, 'uiputfile', lambda *a, **k: ('clean', str(tmp_path)))
     r.SaveSubtractedSound_Callback()                      # 'clean' -> existing clean.wav
     assert 'already exists' in gui.msgs.pop()
     # an alignment found in one file is not applied to the next
