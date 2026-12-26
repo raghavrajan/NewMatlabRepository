@@ -285,8 +285,39 @@ class AxesCanvas(FigureCanvasQTAgg):
         self.fontsize = fontsize
         self.spec_image = None
 
+    # part of the canvas width left of the plot box, for canvases made by
+    # place_axes_beside(); None: fixed margins only
+    left_space = None
+
     def place_margins(self):
         return self.margins
+
+    def draw(self):
+        if self.left_space is not None:
+            self._fit_ylabel()
+        super().draw()
+
+    def _fit_ylabel(self):
+        """Make y label and tick labels fit, moving the plot's left edge if needed."""
+        ax, W, H = self.ax, self.fig.bbox.width, self.fig.bbox.height
+        box = ax.get_position()
+        ax.set_position([self.left_space, box.y0, max(0.01, box.x1 - self.left_space), box.height])
+        label = ax.yaxis.label
+        if not label.get_text():
+            return
+        wanted = getattr(label, '_assl_size', None) or label.get_fontsize()
+        label._assl_size = wanted
+        label.set_fontsize(wanted)
+        renderer = self.get_renderer()
+        middle = (box.y0 + box.height / 2) * H
+        room = 2 * min(middle, H - middle) - 4
+        height = label.get_window_extent(renderer).height
+        if height > room:
+            label.set_fontsize(max(5, wanted * room / height))
+        hidden = 4 - ax.yaxis.get_tightbbox(renderer).x0
+        if hidden > 0:
+            left = min(self.left_space + hidden / W, 0.6)
+            ax.set_position([left, box.y0, max(0.01, box.x1 - left), box.height])
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
@@ -310,6 +341,16 @@ class AxesCanvas(FigureCanvasQTAgg):
 def place_axes(parent, pos, margins=None, fontsize=8):
     c = AxesCanvas(margins=margins, fontsize=fontsize)
     parent.place(c, pos, margins=c.margins)
+    return c
+
+
+def place_axes_beside(parent, x0, pos, margins):
+    """Like place_axes, but the canvas starts at ``x0`` (normalized; e.g. the
+    edge of a panel), so all the space from there is used for the y labels."""
+    x, y, w, h = pos
+    c = AxesCanvas(margins=(0,) + tuple(margins[1:]))
+    c.left_space = (x - x0) / (x + w - x0)
+    parent.place(c, [x0, y, x + w - x0, h], margins=c.margins)
     return c
 
 

@@ -345,3 +345,29 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     assert 'first' in gui.msgs.pop()
     r.IncreaseAlignmentButton_Callback()
     assert r.TemplateAlignment == before
+
+
+def test_analyze_syllables_y_labels_visible(main, gui, qapp):
+    """No y label or tick label is cut off or behind a panel, for any feature."""
+    from assl.gui import common as C
+    from assl.gui.analyze_syllables import AnalyzeSyllablesWindow
+    set_labels(main)
+    main.CalculateFeaturesButton_Callback()
+    a = _show(AnalyzeSyllablesWindow(main.ASSL.copy()), qapp)
+    a.PrevNextSyllListBox.item(1).setSelected(True)
+    X = a.D.FeatValues
+    gui.clicks = [(X[3, 0], X[3, 0], 1)]
+    a.PickSyllableButton_Callback()
+    panels = [c for c in a.children() if isinstance(c, C.Panel)]
+    for size in ((800, 570), (1500, 900)):
+        a.resize(*size)
+        qapp.processEvents()
+        for k in range(len(a.FeatNames)):
+            a.YListBox.setCurrentRow(k)
+            for cv in (a.ASSLFeaturePlotAxis, a.ASSLNextSyllAxis, a.SyllAmpWF):
+                assert not any(p.geometry().intersects(cv.geometry()) for p in panels)
+                cv.draw()
+                box = cv.ax.yaxis.get_tightbbox(cv.get_renderer())
+                assert cv.ax.get_ylabel() and box.x0 >= 0
+                name = cv.ax.yaxis.label.get_window_extent(cv.get_renderer())
+                assert name.y0 >= 0 and name.y1 <= cv.fig.bbox.height

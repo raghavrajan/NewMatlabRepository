@@ -98,11 +98,11 @@ class AnalyzeSyllablesWindow(C.Window):
         B = C.button
         P = self.place
         m = (60, 45, 8, 8)
-        self.ASSLFeaturePlotAxis = C.place_axes(self, [0.3651, 0.6612, 0.4444, 0.2897], margins=(60, 20, 8, 8))
-        self.ASSLNextSyllAxis = C.place_axes(self, [0.3651, 0.3243, 0.4444, 0.2897], margins=m)
+        self.ASSLFeaturePlotAxis = C.place_axes_beside(self, 0.303, [0.3651, 0.6612, 0.4444, 0.2897], margins=(60, 20, 8, 8))
+        self.ASSLNextSyllAxis = C.place_axes_beside(self, 0.303, [0.3651, 0.3243, 0.4444, 0.2897], margins=m)
         self.ASSLASLegendAxis = C.place_axes(self, [0.8363, 0.3267, 0.1519, 0.6229], margins=(2, 2, 2, 2))
         self.ASSLASLegendAxis.ax.set_axis_off()
-        self.SyllAmpWF = C.place_axes(self, [0.4078, 0.056, 0.162, 0.1497], margins=(45, 32, 4, 4))
+        self.SyllAmpWF = C.place_axes_beside(self, 0.329, [0.4078, 0.056, 0.162, 0.1497], margins=(45, 32, 4, 4))
         self.SyllSpect = C.place_axes(self, [0.6249, 0.056, 0.162, 0.1497], margins=(4, 4, 4, 4))
         self.SyllSpect.hide_ticks()
 
