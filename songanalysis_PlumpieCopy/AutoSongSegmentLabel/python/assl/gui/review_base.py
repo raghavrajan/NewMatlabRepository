@@ -405,8 +405,12 @@ class ReviewBase(C.Window):
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
 
+    def sound_on_screen(self):
+        """(sound, fs) in the spectrogram: the recording, or what a subtraction left."""
+        return self._shown if self._shown is not None else self.file_data()[:2]
+
     def PlayFileButton_Callback(self):
-        raw, fs, _t, _la = self.file_data()
+        raw, fs = self.sound_on_screen()
         self.sync_zoom_from_axes()
         Z = self.ZoomSpecAxisLimits
         a = max(int(np.ceil(Z[0] * fs)), 1)

@@ -380,7 +380,7 @@ class ReviewTemplateMatchingWindow(ReviewBase):
         self.set_instructions('Instructions: Left click to specify the left boundary of the syllable, right click to specify the right boundary, then hit enter. Press q to quit at any time')
         lim = self.pick_limits()
         if lim is not None:
-            raw, fs, _t, _la = self.file_data()
+            raw, fs = self.sound_on_screen()
             a = max(int(np.ceil(lim[0] * fs / 1000)), 1)
             b = int(np.floor(lim[1] * fs / 1000))
             C.soundsc(raw[a - 1:b], fs)

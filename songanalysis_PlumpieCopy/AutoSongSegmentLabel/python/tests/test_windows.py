@@ -260,6 +260,7 @@ def test_subtraction(main, gui, qapp, tmp_path):
 def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     """Template at another volume, polarity and sampling rate."""
     from scipy.signal import resample_poly
+    from assl.gui import common as C
     from assl.gui.review_subtraction import ReviewTemplateMatchingSubtractionWindow as W
     r = _show(W(main.ASSL.copy()), qapp)
     on, off = r.onsets / 1000, r.offsets / 1000
@@ -276,6 +277,17 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     assert np.std(r.NewRawData[s]) < 0.1 * np.std(raw[s])
     # outside the playback nothing changes
     assert np.allclose(r.NewRawData[:a - 4410], raw[:a - 4410] - np.median(raw))
+    # Play axis and Play portion play the sound on screen
+    heard = []
+    monkeypatch.setattr(C, 'soundsc', lambda data, fs: heard.append(np.array(data)))
+    r.ReviewSpecAxis.ax.set_xlim(on[1], off[1])
+    r.PlayFileButton_Callback()
+    gui.clicks = [(on[1], 1), (off[1], 3), None]
+    r.PlayPortionButton_Callback()
+    i, j = int(np.ceil(on[1] * fs)), int(np.floor(off[1] * fs))
+    for h in heard:
+        assert abs(len(h) - (j - i)) < 3 and np.allclose(h[:j - i - 3], r.NewRawData[i - 1:j - 4])
+    assert len(heard) == 2
     # drawn in high resolution, and the button says so; low resolution then
     # shows the subtracted sound too
     assert r.LoResHiResToggle.isChecked() and r.LoResHiResToggle.text() == 'High Res Spectrogram'
@@ -293,7 +305,6 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     assert np.std(r.NewRawData[s]) < 0.1 * np.std(raw[s])
     # saving: same length and amplitudes, never over the original recording
     import soundfile as sf
-    from assl.gui import common as C
     source = os.path.join(r.R.FileDir[r.F], r.R.FileName[r.F])
     original = open(source, 'rb').read()
     suggested = []
@@ -323,7 +334,13 @@ def test_matched_subtraction_window(main, gui, qapp, tmp_path, monkeypatch):
     assert 'already exists' in gui.msgs.pop()
     # an alignment found in one file is not applied to the next
     before = r.TemplateAlignment
+    r.replot()                                            # recording on screen again
+    heard.clear()
+    r.PlayFileButton_Callback()
+    assert np.array_equal(heard[0], raw[int(np.ceil(r.ZoomSpecAxisLimits[0] * fs)) - 1:][:len(heard[0])])
     r.NextFileButton_Callback()
+    r.PlayFileButton_Callback()
+    assert np.array_equal(heard[1], r.file_data()[0][:len(heard[1])])
     r.SaveSubtractedSound_Callback()
     assert 'first' in gui.msgs.pop()
     r.IncreaseAlignmentButton_Callback()

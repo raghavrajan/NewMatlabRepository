@@ -154,6 +154,9 @@ MATLAB:
     is the filter length (at most 1/10 of the template); try longer in echoey
     rooms. The dB removed is shown in the instructions line. Switch it off to
     subtract the template unchanged, as MATLAB does.
+  * *Play axis* and *Play portion* play what the spectrogram shows: the
+    subtracted sound after a subtraction, the recording once it is redrawn
+    (e.g. after editing a syllable or changing file).
   * *Save subtracted sound* (not in MATLAB) writes the whole file after the
     latest subtraction as a 32-bit float wav, with the same length and
     amplitudes as the recording. The suggested name is that of the recording
