@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assl"
+dynamic = ["version"]
+description = "AutoSongSegmentLabel: segment, label and analyse birdsong"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy",
+    "scipy",
+    "matplotlib",
+    "PyQt5>=5.15,!=5.15.12",      # 5.15.12 crashes when a program starts
+    "soundfile",
+    "sounddevice",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+assl = "assl.__main__:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "assl.__version__" }
+
+[tool.setuptools]
+packages = ["assl", "assl.gui"]
+
+[tool.setuptools.package-data]
+assl = ["data/*.txt"]

@@ -5,3 +5,6 @@ __pycache__/
 /ASSLNoteFiles/
 /Templates/
 /*.mat
+# made by pip / setuptools
+/build/
+*.egg-info/

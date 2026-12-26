@@ -13,6 +13,16 @@ cd AutoSongSegmentLabel/python
 python -m assl
 ```
 
+To install it on any computer (Windows, macOS or Linux; needs Python and git),
+which also installs the packages it needs:
+
+```
+pip install "git+https://github.com/raghavrajan/NewMatlabRepository@python-port#subdirectory=songanalysis_PlumpieCopy/AutoSongSegmentLabel/python"
+```
+
+Then type `assl` in the folder with your data. To update, run the same command
+with `--force-reinstall --no-deps` after `pip install`.
+
 Requirements: Python ≥ 3.9, `numpy`, `scipy`, `matplotlib`, `PyQt5`,
 `soundfile`. Optional: `sounddevice` (audio playback on any system; otherwise
 the player that comes with Windows or macOS, or `paplay`, `aplay` or `ffplay`
@@ -22,6 +32,9 @@ on Linux, is used) and KlustaKwik on the PATH (clustering).
 a different Qt library than its own (this happens in the miniconda
 environment on this machine, where Qt otherwise fails with
 "Could not load the Qt platform plugin").
+
+PyQt5 5.15.12 crashes at the start of any program; use another version, e.g.
+`pip install "PyQt5!=5.15.12"`. The installation above takes care of this.
 
 ## Files
 
